@@ -1,16 +1,18 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDown,
   ArrowUp,
+  BookUser,
+  CalendarCheck,
   ChevronsUpDown,
   Download,
   Inbox,
   Pencil,
   Plus,
-  RefreshCw,
   Search,
+  Send,
   Trash2,
   TriangleAlert,
   X,
@@ -22,20 +24,23 @@ import { fmtDate, money } from '../lib/format';
 import {
   FLAG_INFO,
   attentionFlags,
-  canMarkRenewed,
+  canRenew,
+  contactDetails,
   monthlyValue,
   nextRenewal,
+  parseIsoDate,
   primaryCurrency,
   startOfToday,
   toIsoDate,
   type Flag,
 } from '../lib/licenses';
-import { useDeleteLicense, useLicenses, useRenewLicense } from '../lib/queries';
+import { useDeleteLicense, useLicenses } from '../lib/queries';
 import { CYCLE_LABEL, DIRECTION_LABEL, PRICING_LABEL, STATUS_LABEL, type BillingCycle, type Direction, type License, type LicenseStatus, type PricingStatus } from '../lib/types';
 import { LicenseForm } from '../components/LicenseForm';
+import { RenewDialog, RowAction, SendReminderDialog } from '../components/LicenseActions';
 import { ConfirmDialog } from '../components/Modal';
 import { useToast } from '../components/Toast';
-import { Card, DirectionTag, EmptyState, LifecycleBadge, PageHeader, PricingBadge, Spinner, UrgencyBadge, cx } from '../components/ui';
+import { Card, DirectionTag, EmptyState, LifecycleBadge, PageHeader, PricingBadge, UrgencyBadge, cx } from '../components/ui';
 import { LoadError, PageSkeleton } from './shared';
 
 type Tab = 'all' | Direction;
@@ -56,6 +61,7 @@ export function LicensesPage() {
 
   const tab = (['incoming', 'outgoing'].includes(params.get('dir') ?? '') ? params.get('dir') : 'all') as Tab;
   const flag = (params.get('flag') ?? '') as Flag | '';
+  const contactFilter = params.get('contact') ?? '';
   const [query, setQuery] = useState('');
   const [product, setProduct] = useState('');
   const [cycle, setCycle] = useState<BillingCycle | ''>('');
@@ -66,8 +72,9 @@ export function LicensesPage() {
   const [editing, setEditing] = useState<License | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [deleting, setDeleting] = useState<License | null>(null);
+  const [renewing, setRenewing] = useState<License | null>(null);
+  const [emailing, setEmailing] = useState<License | null>(null);
   const del = useDeleteLicense();
-  const renew = useRenewLicense();
 
   const today = startOfToday();
   const setParam = (key: string, value: string | null) => {
@@ -89,8 +96,10 @@ export function LicensesPage() {
       if (pricing && l.pricingStatus !== pricing) return false;
       if (status && l.status !== status) return false;
       if (flag && !attentionFlags(l, today).includes(flag)) return false;
+      if (contactFilter && l.contactId !== contactFilter) return false;
       if (q) {
-        const hay = [l.name, l.product, l.company, l.department, l.contactNumber, l.notes].filter(Boolean).join(' ').toLowerCase();
+        const c = contactDetails(l);
+        const hay = [l.name, l.product, l.company, l.department, c.phone, c.email, c.person, l.notes].filter(Boolean).join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -114,7 +123,7 @@ export function LicensesPage() {
       const vb = val(b);
       return (va < vb ? -1 : va > vb ? 1 : 0) * sort.dir;
     });
-  }, [licenses, tab, product, cycle, pricing, status, flag, query, sort]);
+  }, [licenses, tab, product, cycle, pricing, status, flag, contactFilter, query, sort]);
 
   if (isPending) return <PageSkeleton />;
   if (error || !licenses) return <LoadError error={error} onRetry={() => void refetch()} />;
@@ -132,19 +141,16 @@ export function LicensesPage() {
     incoming: licenses.filter((l) => l.direction === 'incoming').length,
     outgoing: licenses.filter((l) => l.direction === 'outgoing').length,
   };
-  const anyFilter = !!(query || product || cycle || pricing || status || flag);
+  const anyFilter = !!(query || product || cycle || pricing || status || flag || contactFilter);
+  const contactName = contactFilter ? (licenses.find((l) => l.contactId === contactFilter)?.contact?.name ?? 'Contact') : null;
 
   const openForm = (l: License | null) => {
     setEditing(l);
     setFormOpen(true);
   };
-  const doRenew = async (l: License) => {
-    try {
-      const res = await renew.mutateAsync(l.id);
-      toast({ tone: 'success', title: 'Marked as renewed', message: `${l.product} · ${l.name} next renews ${fmtDate(new Date(res.license.renewalDate + 'T00:00:00'))}` });
-    } catch (err) {
-      toast({ tone: 'error', title: 'Could not renew', message: err instanceof ApiError ? err.message : undefined });
-    }
+  const fromForm = (open: (l: License) => void) => (l: License) => {
+    setFormOpen(false);
+    open(l);
   };
   const doDelete = async () => {
     if (!deleting) return;
@@ -162,7 +168,10 @@ export function LicensesPage() {
     setCycle('');
     setPricing('');
     setStatus('');
-    setParam('flag', null);
+    const next = new URLSearchParams(params);
+    next.delete('flag');
+    next.delete('contact');
+    setParams(next, { replace: true });
   };
 
   const SortHead = ({ k, children, right }: { k: SortKey; children: string; right?: boolean }) => {
@@ -260,6 +269,20 @@ export function LicensesPage() {
           ))}
         </select>
         <AnimatePresence>
+          {contactName && (
+            <motion.span
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.9 }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-incoming/40 bg-incoming/10 py-1 pl-2.5 pr-1 text-xs text-fg"
+            >
+              <BookUser className="size-3.5 text-incoming" aria-hidden />
+              {contactName}
+              <button onClick={() => setParam('contact', null)} className="rounded-full p-0.5 hover:bg-white/10" aria-label="Remove contact filter">
+                <X className="size-3.5" />
+              </button>
+            </motion.span>
+          )}
           {flag && FLAG_INFO[flag] && (
             <motion.span
               initial={{ opacity: 0, scale: 0.9 }}
@@ -332,7 +355,7 @@ export function LicensesPage() {
                                   </span>
                                 )}
                               </p>
-                              <p className="truncate text-xs text-fg-subtle">{[l.company, l.contactNumber].filter(Boolean).join(' · ') || '—'}</p>
+                              <p className="truncate text-xs text-fg-subtle">{subline(l)}</p>
                             </div>
                           </div>
                         </td>
@@ -347,6 +370,7 @@ export function LicensesPage() {
                             <div className="flex flex-col items-start gap-1">
                               <span className="tabular text-fg">{fmtDate(r.date)}</span>
                               <UrgencyBadge renewal={r} />
+                              {l.lastRenewedOn && <span className="text-[11px] text-fg-subtle">Renewed {fmtDate(parseIsoDate(l.lastRenewedOn))}</span>}
                             </div>
                           ) : (
                             <span className="text-fg-subtle">{l.status === 'active' ? 'Not scheduled' : <LifecycleBadge status={l.status} />}</span>
@@ -358,17 +382,22 @@ export function LicensesPage() {
                         {canEdit && (
                           <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
                             <div className="flex justify-end gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                              {canMarkRenewed(l) && (
-                                <IconBtn label="Mark renewed" onClick={() => void doRenew(l)} busy={renew.isPending && renew.variables === l.id}>
-                                  <RefreshCw className="size-4" />
-                                </IconBtn>
+                              {canRenew(l) && (
+                                <RowAction label="Renew" onClick={() => setRenewing(l)} tone="good">
+                                  <CalendarCheck className="size-4" />
+                                </RowAction>
                               )}
-                              <IconBtn label="Edit" onClick={() => openForm(l)}>
+                              {r && (
+                                <RowAction label="E-mail a reminder" onClick={() => setEmailing(l)}>
+                                  <Send className="size-4" />
+                                </RowAction>
+                              )}
+                              <RowAction label="Edit" onClick={() => openForm(l)}>
                                 <Pencil className="size-4" />
-                              </IconBtn>
-                              <IconBtn label="Delete" onClick={() => setDeleting(l)} danger>
+                              </RowAction>
+                              <RowAction label="Delete" onClick={() => setDeleting(l)} tone="danger">
                                 <Trash2 className="size-4" />
-                              </IconBtn>
+                              </RowAction>
                             </div>
                           </td>
                         )}
@@ -430,7 +459,11 @@ export function LicensesPage() {
         readOnly={!canEdit}
         all={licenses}
         defaultDirection={tab === 'incoming' ? 'incoming' : 'outgoing'}
+        onRenew={canEdit ? fromForm(setRenewing) : undefined}
+        onEmail={canEdit ? fromForm(setEmailing) : undefined}
       />
+      <RenewDialog open={!!renewing} license={renewing} onClose={() => setRenewing(null)} />
+      <SendReminderDialog open={!!emailing} license={emailing} onClose={() => setEmailing(null)} />
       <ConfirmDialog
         open={!!deleting}
         onClose={() => setDeleting(null)}
@@ -444,16 +477,9 @@ export function LicensesPage() {
   );
 }
 
-function IconBtn({ label, onClick, children, danger, busy }: { label: string; onClick: () => void; children: ReactNode; danger?: boolean; busy?: boolean }) {
-  return (
-    <button
-      onClick={onClick}
-      title={label}
-      aria-label={label}
-      disabled={busy}
-      className={cx('rounded-lg p-2 text-fg-muted transition-colors hover:bg-white/[0.07]', danger ? 'hover:text-critical' : 'hover:text-fg')}
-    >
-      {busy ? <Spinner /> : children}
-    </button>
-  );
+/** Second line under the name: the client's contact person and phone or e-mail, or the company. */
+function subline(l: License): string {
+  const c = contactDetails(l);
+  const parts = l.direction === 'incoming' ? [c.person, c.phone ?? c.email] : [l.company, c.phone];
+  return parts.filter(Boolean).join(' · ') || '—';
 }

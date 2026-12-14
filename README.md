@@ -12,10 +12,13 @@ The examples below use `licenses.raione.net` for the dashboard and `licenses-api
 ## What it does
 
 - **Overview**: net monthly recurring (income − spend, annual ÷ 12), a 12-month projection of payments in and out, renewals due in the next 30 days, income by client, spend by license, and a "needs attention" list (trials, pending amounts, missing contacts or schedules, overdue renewals).
-- **Licenses**: search, filter, sort, add, edit, delete and CSV export. Tabs for *We get paid* and *We pay*.
-- **Renewals**: timeline by month, an overdue section, and *Mark renewed*, which moves an annual or quarterly date forward one cycle. Monthly renewals roll forward automatically from their renewal day.
+- **Licenses**: search, filter, sort, add, edit, delete and CSV export. Tabs for *We get paid* and *We pay*. A sold license is linked to a client chosen from **Contacts**.
+- **Contacts**: the clients you sell to, with contact person, e-mail and phone, how many licenses each has, monthly income and next renewal. Pick a contact when adding a sold license, or add a new one from the same field.
+- **Renew**: every license has a next renewal date. *Renew* records the payment date, amount and a note in the license's renewal history, then moves the date forward one billing cycle (or to a date you choose). A license whose date has passed shows as overdue until it is renewed. This includes monthly ones, so each month's renewal is tracked.
+- **Renewals**: timeline by month, an overdue section, *Renew* and *E-mail* on every row, and the most recent renewals.
+- **Reminder e-mails**: a formal, branded summary e-mail of what is overdue or coming up, sent once a day at a set hour. Under **Settings** (admins) you choose who it goes to and who is copied (CC), how many days before the renewal to remind (for example 30, 7 and 1), whether to remind on the day, and how often to repeat while overdue. Each reminder is sent once, and reminders missed while the server was down are caught up. The *E-mail* button on any license sends a one-off reminder about it, where you can change the recipients and CC and add a message. Every e-mail sent or failed is listed under Settings.
 - **Activity** (admins): append-only log of every sign-in, failed sign-in and change, with before/after values.
-- **Users** (admins): create accounts, set roles (`admin`, `editor`, `viewer`), reset passwords, disable accounts. There is no public sign-up.
+- **Users** (admins): create accounts, set roles (`admin`, `editor`, `viewer`), reset passwords, disable accounts. There is no public sign-up. Editors can add, change, renew and e-mail. Viewers can only look.
 
 ## Deploying the API on the VPS
 
@@ -102,6 +105,10 @@ Results go to the system log (`journalctl -t raione-licenses-backup`).
 
 Also copy `/var/backups/raione-licenses` off the server regularly.
 
+**9. E-mail (optional)**
+
+Add the mailbox to `backend/.env` (see the `SMTP_*` lines in `.env.example`), then restart the service. The service log says whether e-mail is on: `journalctl -u raione-licenses-api | grep -i mail`. Then open **Settings** in the dashboard, add recipients, save, and press *Send test*.
+
 **Updating later**
 
 ```bash
@@ -147,6 +154,11 @@ cd frontend && npm install && npm run dev
 - A strict Content Security Policy allows only the app's own scripts and styles and the one API origin, and requires Trusted Types against DOM XSS.
 - No framing, no referrer, `noindex`, and HSTS.
 - CSV exports neutralise spreadsheet formula injection.
+
+**E-mail**
+- The mailbox password lives only in the server's `.env` (readable by root only). It is never sent to the browser or stored in the database.
+- SMTP always uses TLS 1.2+ with certificate checks. Every value placed in an e-mail is HTML-escaped, recipients are validated (at most 10 per field), and header injection is refused. The mailer cannot attach local files or fetch URLs.
+- Sending is limited per user (30 one-off reminders and 10 tests or manual summaries an hour), and only admins can change who receives the automatic e-mails. Every e-mail is logged and audited.
 
 **Server**
 - The API listens on localhost only, behind nginx with TLS 1.2+ and request size and time limits.

@@ -14,6 +14,8 @@ import { RenewalsPage } from './pages/RenewalsPage';
 import { ActivityPage } from './pages/ActivityPage';
 import { UsersPage } from './pages/UsersPage';
 import { AccountPage } from './pages/AccountPage';
+import { ContactsPage } from './pages/ContactsPage';
+import { SettingsPage } from './pages/SettingsPage';
 
 function Splash() {
   return (
@@ -95,6 +97,7 @@ export function App() {
           <Route index element={<OverviewPage />} />
           <Route path="licenses" element={<LicensesPage />} />
           <Route path="renewals" element={<RenewalsPage />} />
+          <Route path="contacts" element={<ContactsPage />} />
           <Route path="account" element={<AccountPage />} />
           <Route
             path="activity"
@@ -109,6 +112,14 @@ export function App() {
             element={
               <RequireRole roles={['admin']}>
                 <UsersPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="settings"
+            element={
+              <RequireRole roles={['admin']}>
+                <SettingsPage />
               </RequireRole>
             }
           />

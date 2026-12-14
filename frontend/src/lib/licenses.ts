@@ -62,24 +62,32 @@ export interface Renewal {
 }
 
 /**
- * Next renewal for an active license.
- * Monthly: the next occurrence of the renewal day (rolls forward automatically).
- * Quarterly / annual / one-time: the stored renewal date; once it passes it is
- * "overdue" until someone marks it renewed (moving it one cycle forward).
+ * Next renewal for an active license: its stored renewal date, which "Renew"
+ * moves forward one cycle. Once the date passes it is overdue until renewed.
+ * A monthly license with only a renewal day uses the next occurrence of it.
+ * Mirrors dueDateOf() in the API.
  */
 export function nextRenewal(l: License, ref = startOfToday()): Renewal | null {
   if (l.status !== 'active') return null;
-  if (l.billingCycle === 'monthly') {
-    const day = l.renewalDay ?? (l.renewalDate ? parseIsoDate(l.renewalDate).getDate() : null);
-    if (!day) return null;
-    let date = addMonthsClamped(ref, 0, day);
-    if (date < ref) date = addMonthsClamped(ref, 1, day);
+  if (l.renewalDate) {
+    const date = parseIsoDate(l.renewalDate);
+    const days = dayDiff(date, ref);
+    return { date, days, overdue: days < 0 };
+  }
+  if (l.billingCycle === 'monthly' && l.renewalDay) {
+    let date = addMonthsClamped(ref, 0, l.renewalDay);
+    if (date < ref) date = addMonthsClamped(ref, 1, l.renewalDay);
     return { date, days: dayDiff(date, ref), overdue: false };
   }
-  if (!l.renewalDate) return null;
-  const date = parseIsoDate(l.renewalDate);
-  const days = dayDiff(date, ref);
-  return { date, days, overdue: days < 0 };
+  return null;
+}
+
+/** The due date one billing cycle after `due` (what "Renew" moves it to by default). Mirrors nextCycleDate() in the API. */
+export function nextCycleDate(l: License, due: Date): Date | null {
+  const months = l.billingCycle ? CYCLE_MONTHS[l.billingCycle] : null;
+  if (!months) return null;
+  const anchor = l.billingCycle === 'monthly' && l.renewalDay ? l.renewalDay : due.getDate();
+  return addMonthsClamped(due, months, anchor);
 }
 
 export type Urgency = 'overdue' | 'week' | 'month' | 'later';
@@ -90,8 +98,18 @@ export function urgencyOf(r: Renewal): Urgency {
   return 'later';
 }
 
-export function canMarkRenewed(l: License): boolean {
-  return l.status === 'active' && !!l.renewalDate && (l.billingCycle === 'annual' || l.billingCycle === 'quarterly');
+/** Whether a renewal can be recorded: it has a due date, or a recurring cycle to give it one. */
+export function canRenew(l: License): boolean {
+  return l.status === 'active' && (!!nextRenewal(l) || (!!l.billingCycle && l.billingCycle !== 'one_time'));
+}
+
+/** The best phone / e-mail for a license: its client's contact details, else the number typed on the license. */
+export function contactDetails(l: License): { phone: string | null; email: string | null; person: string | null } {
+  return {
+    phone: l.contact?.phone ?? l.contactNumber ?? null,
+    email: l.contact?.email ?? null,
+    person: l.contact?.contactPerson ?? null,
+  };
 }
 
 /* ---------- attention flags ---------- */
@@ -104,7 +122,7 @@ export const FLAG_INFO: Record<Flag, { label: string; hint: string }> = {
   trial: { label: 'On trial', hint: 'Trial: decide on pricing and a billing cycle' },
   no_amount: { label: 'No amount', hint: 'Marked confirmed but no amount entered' },
   no_schedule: { label: 'No renewal schedule', hint: 'Add a renewal day or date' },
-  no_contact: { label: 'No contact number', hint: 'Client has no contact number' },
+  no_contact: { label: 'No contact details', hint: 'Client has no phone number or e-mail' },
 };
 
 export function attentionFlags(l: License, ref = startOfToday()): Flag[] {
@@ -116,7 +134,10 @@ export function attentionFlags(l: License, ref = startOfToday()): Flag[] {
   if (l.pricingStatus === 'trial') flags.push('trial');
   if (l.pricingStatus === 'confirmed' && l.amount === null) flags.push('no_amount');
   if (!renewal && l.billingCycle !== 'one_time') flags.push('no_schedule');
-  if (l.direction === 'incoming' && !l.contactNumber) flags.push('no_contact');
+  if (l.direction === 'incoming') {
+    const c = contactDetails(l);
+    if (!c.phone && !c.email) flags.push('no_contact');
+  }
   return flags;
 }
 

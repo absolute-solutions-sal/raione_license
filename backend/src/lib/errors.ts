@@ -44,6 +44,11 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     res.status(409).json({ error: 'That record already exists' });
     return;
   }
+  // Foreign-key violation: the record is still referenced elsewhere
+  if (err?.code === '23503') {
+    res.status(409).json({ error: 'That record is still in use' });
+    return;
+  }
 
   console.error(`[error] ${req.method} ${req.originalUrl}:`, err);
   res.status(500).json({ error: 'Something went wrong' });

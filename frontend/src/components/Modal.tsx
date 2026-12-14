@@ -6,6 +6,10 @@ import { Spinner, cx } from './ui';
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
+// Open dialogs, innermost last: only the top one reacts to Escape and Tab, so a
+// dialog opened from inside another (e.g. "new contact" from a license) works.
+const openStack: symbol[] = [];
+
 export function Modal({
   open,
   onClose,
@@ -30,6 +34,9 @@ export function Modal({
 
   useEffect(() => {
     if (!open) return;
+    const me = Symbol('modal');
+    openStack.push(me);
+    const isTop = () => openStack[openStack.length - 1] === me;
     const previouslyFocused = document.activeElement as HTMLElement | null;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -39,6 +46,7 @@ export function Modal({
     }, 30);
 
     const onKey = (e: KeyboardEvent) => {
+      if (!isTop()) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         onCloseRef.current();
@@ -59,6 +67,7 @@ export function Modal({
     };
     document.addEventListener('keydown', onKey);
     return () => {
+      openStack.splice(openStack.indexOf(me), 1);
       clearTimeout(focusTimer);
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = prevOverflow;

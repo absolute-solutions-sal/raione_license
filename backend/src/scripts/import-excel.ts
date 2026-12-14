@@ -9,6 +9,8 @@
 import path from 'node:path';
 import { pool, withTransaction } from '../db.js';
 import { writeAudit } from '../lib/audit.js';
+import { nextOccurrence, todayIn } from '../lib/dates.js';
+import { getReminderSettings } from '../reminders/settings.js';
 import { LicenseInput } from '../lib/schemas.js';
 import { excelSerialToIso, readFirstWorksheet, type Cell } from '../lib/xlsx.js';
 
@@ -164,6 +166,7 @@ try {
   const outcome = await withTransaction(async (db) => {
     let inserted = 0;
     let skipped = 0;
+    const today = todayIn((await getReminderSettings(db)).timezone);
     for (const lic of valid) {
       const exists = await db.query(
         'SELECT 1 FROM licenses WHERE lower(name) = lower($1) AND lower(product) = lower($2) AND direction = $3',
@@ -173,13 +176,29 @@ try {
         skipped++;
         continue;
       }
+      // A client we sell to becomes (or is matched to) a contact carrying the phone number.
+      let contactId: string | null = null;
+      let contactNumber = lic.contactNumber;
+      if (lic.direction === 'incoming') {
+        const c = await db.query<{ id: string; phone: string | null }>(
+          `INSERT INTO contacts (name, phone) VALUES ($1, $2)
+           ON CONFLICT ((lower(name))) DO UPDATE SET phone = COALESCE(contacts.phone, EXCLUDED.phone)
+           RETURNING id, phone`,
+          [lic.name, lic.contactNumber],
+        );
+        contactId = c.rows[0]!.id;
+        if (contactNumber === c.rows[0]!.phone) contactNumber = null;
+      }
+      // Monthly licenses track a real next due date (see migration 002).
+      const renewalDate =
+        lic.renewalDate ?? (lic.billingCycle === 'monthly' && lic.renewalDay ? nextOccurrence(lic.renewalDay, today) : null);
       await db.query(
         `INSERT INTO licenses (name, product, direction, amount, currency, billing_cycle, pricing_status,
-                               renewal_date, renewal_day, status, department, company, contact_number, notes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+                               renewal_date, renewal_day, status, department, company, contact_number, notes, contact_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [
           lic.name, lic.product, lic.direction, lic.amount, lic.currency, lic.billingCycle, lic.pricingStatus,
-          lic.renewalDate, lic.renewalDay, lic.status, lic.department, lic.company, lic.contactNumber, lic.notes,
+          renewalDate, lic.renewalDay, lic.status, lic.department, lic.company, contactNumber, lic.notes, contactId,
         ],
       );
       inserted++;

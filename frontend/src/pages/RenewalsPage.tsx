@@ -1,15 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { motion } from 'motion/react';
-import { CalendarCheck, CalendarX2, RefreshCw, TriangleAlert } from 'lucide-react';
+import { CalendarCheck, CalendarX2, History, Send, TriangleAlert } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
-import { ApiError } from '../lib/api';
 import { fmtDate, fmtMonth, fmtMonthYear, money } from '../lib/format';
-import { canMarkRenewed, nextRenewal, primaryCurrency, startOfToday, type Renewal } from '../lib/licenses';
-import { useRenewLicense, useLicenses } from '../lib/queries';
+import { canRenew, nextRenewal, parseIsoDate, primaryCurrency, startOfToday, type Renewal } from '../lib/licenses';
+import { useLicenses, useRecentRenewals } from '../lib/queries';
 import { CYCLE_LABEL, DIRECTION_LABEL, type Direction, type License } from '../lib/types';
-import { useToast } from '../components/Toast';
-import { Card, DirectionTag, EmptyState, PageHeader, Spinner, UrgencyBadge, cx } from '../components/ui';
+import { RenewDialog, SendReminderDialog } from '../components/LicenseActions';
+import { Card, DirectionTag, EmptyState, PageHeader, UrgencyBadge, cx } from '../components/ui';
 import { LoadError, PageSkeleton } from './shared';
 
 const RANGES = [
@@ -44,8 +43,9 @@ export function RenewalsPage() {
   const { data: licenses, isPending, error, refetch } = useLicenses();
   const { can } = useAuth();
   const canEdit = can('admin', 'editor');
-  const renew = useRenewLicense();
-  const toast = useToast();
+  const [renewing, setRenewing] = useState<License | null>(null);
+  const [emailing, setEmailing] = useState<License | null>(null);
+  const recent = useRecentRenewals(8);
   const [range, setRange] = useState<number>(90);
   const [dir, setDir] = useState<'all' | Direction>('all');
   const today = startOfToday();
@@ -71,28 +71,22 @@ export function RenewalsPage() {
   if (error || !licenses || !model) return <LoadError error={error} onRetry={() => void refetch()} />;
   const currency = primaryCurrency(licenses);
 
-  const doRenew = async (l: License) => {
-    try {
-      const res = await renew.mutateAsync(l.id);
-      toast({ tone: 'success', title: 'Marked as renewed', message: `${l.name} next renews ${fmtDate(new Date(res.license.renewalDate + 'T00:00:00'))}` });
-    } catch (err) {
-      toast({ tone: 'error', title: 'Could not renew', message: err instanceof ApiError ? err.message : undefined });
-    }
-  };
-
   const Row = ({ it, index }: { it: Item; index: number }) => (
     <motion.li
       initial={{ opacity: 0, x: -8 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ delay: Math.min(index * 0.03, 0.4) }}
-      className="group relative flex items-center gap-4 rounded-xl px-3 py-3 transition-colors hover:bg-white/[0.03]"
+      className="group relative flex items-center gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-white/[0.03] sm:gap-4 sm:px-3"
     >
       <div className="grid w-12 shrink-0 place-items-center rounded-xl border border-white/[0.07] bg-white/[0.03] py-1.5 text-center">
         <span className="text-[10px] font-semibold uppercase tracking-wide text-fg-subtle">{fmtMonth(it.r.date)}</span>
         <span className="tabular -mt-0.5 text-lg font-semibold leading-tight text-fg">{it.r.date.getDate()}</span>
       </div>
       <div className="min-w-0 flex-1">
-        <p className="truncate font-medium text-fg">{it.l.name}</p>
+        <p className="truncate font-medium text-fg">
+          {it.l.name}
+          {it.l.lastRenewedOn && <span className="ml-2 hidden text-[11px] font-normal text-fg-subtle sm:inline">renewed {fmtDate(parseIsoDate(it.l.lastRenewedOn))}</span>}
+        </p>
         <p className="flex items-center gap-2 truncate text-xs text-fg-subtle">
           <DirectionTag direction={it.l.direction} />
           <span aria-hidden>·</span> {it.l.product}
@@ -102,24 +96,37 @@ export function RenewalsPage() {
             </>
           )}
         </p>
+        <div className="mt-1.5 flex items-center gap-2 sm:hidden">
+          <UrgencyBadge renewal={it.r} />
+          {it.l.amount !== null && <span className="tabular text-xs text-fg-muted">{money(it.l.amount, it.l.currency)}</span>}
+        </div>
       </div>
       <div className="hidden text-right sm:block">
         <p className="tabular font-medium text-fg">{it.l.amount !== null ? money(it.l.amount, it.l.currency) : '—'}</p>
       </div>
-      <div className="flex w-36 shrink-0 justify-end">
+      <div className="hidden w-36 shrink-0 justify-end sm:flex">
         <UrgencyBadge renewal={it.r} />
       </div>
       {canEdit && (
-        <div className="w-28 shrink-0 text-right">
-          {canMarkRenewed(it.l) && (
+        <div className="flex shrink-0 items-center justify-end gap-1">
+          <button
+            onClick={() => setEmailing(it.l)}
+            className="btn btn-ghost px-2.5 py-1.5 text-xs"
+            title="E-mail a reminder about this renewal"
+            aria-label={`E-mail a reminder about ${it.l.name}`}
+          >
+            <Send className="size-3.5" />
+            <span className="hidden md:inline">E-mail</span>
+          </button>
+          {canRenew(it.l) && (
             <button
-              onClick={() => void doRenew(it.l)}
-              disabled={renew.isPending && renew.variables === it.l.id}
-              className="btn btn-ghost px-2.5 py-1.5 text-xs"
-              title="Move the renewal date forward one billing cycle"
+              onClick={() => setRenewing(it.l)}
+              className="btn btn-ghost px-2.5 py-1.5 text-xs text-good"
+              title="Record that this was renewed and move to the next date"
+              aria-label={`Renew ${it.l.name}`}
             >
-              {renew.isPending && renew.variables === it.l.id ? <Spinner className="size-3.5" /> : <RefreshCw className="size-3.5" />}
-              Renewed
+              <CalendarCheck className="size-3.5" />
+              <span className="hidden sm:inline">Renew</span>
             </button>
           )}
         </div>
@@ -151,10 +158,10 @@ export function RenewalsPage() {
 
       {model.overdue.length > 0 && (
         <Card className="mb-4 border-critical/30 bg-critical/[0.06]">
-          <div className="flex items-center gap-2 px-5 pt-4">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-5 pt-4">
             <TriangleAlert className="size-4 text-critical" aria-hidden />
-            <h2 className="text-[15px] font-semibold text-fg">Overdue · {model.overdue.length}</h2>
-            <span className="text-xs text-fg-muted">Renewal date has passed. Mark it renewed or update the date.</span>
+            <h2 className="whitespace-nowrap text-[15px] font-semibold text-fg">Overdue · {model.overdue.length}</h2>
+            <span className="basis-full text-xs text-fg-muted sm:basis-auto">The renewal date has passed. Press Renew once it is renewed, or change the date.</span>
           </div>
           <ul className="p-2">
             {model.overdue.map((it, i) => (
@@ -195,6 +202,31 @@ export function RenewalsPage() {
         </div>
       )}
 
+      {recent.data && recent.data.length > 0 && (
+        <Card className="mt-4" delay={0.08}>
+          <div className="flex items-center gap-2 px-5 pt-4">
+            <History className="size-4 text-good" aria-hidden />
+            <h2 className="text-[15px] font-semibold text-fg">Recently renewed</h2>
+          </div>
+          <ul className="divide-y divide-white/[0.05] px-5 pb-3 pt-2">
+            {recent.data.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm">
+                <span className="tabular w-24 shrink-0 text-fg-muted">{fmtDate(parseIsoDate(r.renewedOn))}</span>
+                {r.direction && <DirectionTag direction={r.direction} short />}
+                <span className="min-w-0 flex-1 truncate text-fg">
+                  {r.licenseName} <span className="text-fg-subtle">· {r.product}</span>
+                </span>
+                {r.amount !== null && <span className="tabular text-fg-muted">{money(r.amount, r.currency)}</span>}
+                <span className="text-xs text-fg-subtle">
+                  {r.nextDueDate ? `next ${fmtDate(parseIsoDate(r.nextDueDate))}` : 'no next date'}
+                  {r.createdByName ? ` · by ${r.createdByName}` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
       {model.unscheduled.length > 0 && (
         <Card className="mt-4" delay={0.1}>
           <div className="flex items-center gap-2 px-5 pt-4">
@@ -218,6 +250,9 @@ export function RenewalsPage() {
           </div>
         </Card>
       )}
+
+      <RenewDialog open={!!renewing} license={renewing} onClose={() => setRenewing(null)} />
+      <SendReminderDialog open={!!emailing} license={emailing} onClose={() => setEmailing(null)} />
     </>
   );
 }

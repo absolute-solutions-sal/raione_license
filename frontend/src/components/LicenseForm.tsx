@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
-import { ArrowDownLeft, ArrowUpRight } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, CalendarCheck, History, Send } from 'lucide-react';
 import { ApiError, fieldErrors } from '../lib/api';
-import { useSaveLicense } from '../lib/queries';
+import { canRenew, nextRenewal } from '../lib/licenses';
+import { useContacts, useSaveLicense } from '../lib/queries';
 import {
   CYCLE_LABEL,
   DIRECTION_LABEL,
@@ -15,6 +16,8 @@ import {
   type LicenseStatus,
   type PricingStatus,
 } from '../lib/types';
+import { ContactFormModal, ContactPicker } from './Contacts';
+import { RenewalHistory } from './LicenseActions';
 import { Modal } from './Modal';
 import { useToast } from './Toast';
 import { ErrorNote, Field, SERIES_COLOR, Spinner, cx } from './ui';
@@ -34,6 +37,7 @@ interface FormState {
   company: string;
   contactNumber: string;
   notes: string;
+  contactId: string | null;
 }
 
 const empty = (direction: Direction = 'outgoing'): FormState => ({
@@ -51,6 +55,7 @@ const empty = (direction: Direction = 'outgoing'): FormState => ({
   company: '',
   contactNumber: '',
   notes: '',
+  contactId: null,
 });
 
 const fromLicense = (l: License): FormState => ({
@@ -68,6 +73,7 @@ const fromLicense = (l: License): FormState => ({
   company: l.company ?? '',
   contactNumber: l.contactNumber ?? '',
   notes: l.notes ?? '',
+  contactId: l.contactId,
 });
 
 function toInput(f: FormState): LicenseInput {
@@ -88,6 +94,7 @@ function toInput(f: FormState): LicenseInput {
     company: f.company.trim() || null,
     contactNumber: f.contactNumber.trim() || null,
     notes: f.notes.trim() || null,
+    contactId: f.direction === 'incoming' ? f.contactId : null,
   };
 }
 
@@ -98,6 +105,8 @@ export function LicenseForm({
   readOnly,
   all,
   defaultDirection,
+  onRenew,
+  onEmail,
 }: {
   open: boolean;
   onClose: () => void;
@@ -105,12 +114,17 @@ export function LicenseForm({
   readOnly: boolean;
   all: License[];
   defaultDirection?: Direction;
+  /** Shown as footer buttons when editing an existing license. */
+  onRenew?: (l: License) => void;
+  onEmail?: (l: License) => void;
 }) {
   const [form, setForm] = useState<FormState>(() => (license ? fromLicense(license) : empty(defaultDirection)));
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
   const save = useSaveLicense();
+  const contacts = useContacts();
   const toast = useToast();
   const uid = useId();
+  const [newContact, setNewContact] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -134,7 +148,8 @@ export function LicenseForm({
     e.preventDefault();
     if (readOnly) return;
     const errs: Record<string, string> = {};
-    if (!form.name.trim()) errs.name = 'Required';
+    if (form.direction === 'incoming' && !form.contactId) errs.name = 'Choose the client from your contacts';
+    else if (!form.name.trim()) errs.name = 'Required';
     if (!form.product.trim()) errs.product = 'Required';
     if (form.amount.trim() && !(Number(form.amount) >= 0)) errs.amount = 'Enter a positive number';
     if (form.renewalDay.trim() && !/^(?:[1-9]|[12]\d|3[01])$/.test(form.renewalDay.trim())) errs.renewalDay = '1–31';
@@ -151,6 +166,8 @@ export function LicenseForm({
 
   const id = (k: string) => `${uid}-${k}`;
   const cycle = form.billingCycle;
+  const incoming = form.direction === 'incoming';
+  const dueNow = license ? nextRenewal(license) : null;
 
   return (
     <Modal
@@ -166,6 +183,20 @@ export function LicenseForm({
           </button>
         ) : (
           <>
+            {license && (onRenew || onEmail) && (
+              <div className="mr-auto flex gap-2">
+                {onRenew && canRenew(license) && (
+                  <button className="btn btn-ghost" type="button" onClick={() => onRenew(license)}>
+                    <CalendarCheck className="size-4 text-good" /> Renew
+                  </button>
+                )}
+                {onEmail && dueNow && (
+                  <button className="btn btn-ghost" type="button" onClick={() => onEmail(license)} title="E-mail a reminder about this license">
+                    <Send className="size-4 text-brand-blue" /> <span className="hidden sm:inline">E-mail</span>
+                  </button>
+                )}
+              </div>
+            )}
             <button className="btn btn-ghost" onClick={onClose} type="button">
               Cancel
             </button>
@@ -192,7 +223,7 @@ export function LicenseForm({
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    onClick={() => set('direction', d)}
+                    onClick={() => setForm((f) => ({ ...f, direction: d, contactId: d === 'incoming' ? f.contactId : null, name: d === f.direction ? f.name : '' }))}
                     className={cx('relative flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors', active ? 'text-fg' : 'text-fg-muted hover:text-fg')}
                   >
                     {active && (
@@ -211,9 +242,23 @@ export function LicenseForm({
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label={form.direction === 'incoming' ? 'Client' : 'Name / account / domain'} error={errors.name} htmlFor={id('name')}>
-              <input id={id('name')} className="input" value={form.name} onChange={(e) => set('name', e.target.value)} maxLength={200} aria-invalid={!!errors.name} data-autofocus />
-            </Field>
+            {incoming ? (
+              <Field label="Client" error={errors.name ?? errors.contactId} htmlFor={id('name')}>
+                <ContactPicker
+                  id={id('name')}
+                  contacts={contacts.data ?? []}
+                  value={form.contactId}
+                  onChange={(c) => setForm((f) => ({ ...f, contactId: c.id, name: c.name }))}
+                  onCreateNew={readOnly ? undefined : (name) => setNewContact(name)}
+                  invalid={!!errors.name}
+                  disabled={readOnly}
+                />
+              </Field>
+            ) : (
+              <Field label="Name / account / domain" error={errors.name} htmlFor={id('name')}>
+                <input id={id('name')} className="input" value={form.name} onChange={(e) => set('name', e.target.value)} maxLength={200} aria-invalid={!!errors.name} data-autofocus />
+              </Field>
+            )}
             <Field label="License / product" error={errors.product} htmlFor={id('product')}>
               <input id={id('product')} className="input" list={id('products')} value={form.product} onChange={(e) => set('product', e.target.value)} maxLength={200} aria-invalid={!!errors.product} />
               <datalist id={id('products')}>
@@ -261,7 +306,7 @@ export function LicenseForm({
             <Field
               label={cycle === 'one_time' ? 'Due date' : 'Next renewal date'}
               error={errors.renewalDate}
-              hint={cycle === 'annual' || cycle === 'quarterly' ? 'Use “Mark renewed” to move it forward' : undefined}
+              hint={cycle && cycle !== 'one_time' ? 'Use “Renew” to record a renewal and move it forward' : undefined}
               htmlFor={id('date')}
             >
               <input id={id('date')} className="input tabular" type="date" min="2000-01-01" max="2100-12-31" value={form.renewalDate} onChange={(e) => set('renewalDate', e.target.value)} aria-invalid={!!errors.renewalDate} />
@@ -294,16 +339,41 @@ export function LicenseForm({
                 ))}
               </datalist>
             </Field>
-            <Field label="Contact number" error={errors.contactNumber} htmlFor={id('phone')}>
-              <input id={id('phone')} className="input tabular" type="tel" inputMode="tel" value={form.contactNumber} onChange={(e) => set('contactNumber', e.target.value)} maxLength={40} aria-invalid={!!errors.contactNumber} />
-            </Field>
+            {!incoming || form.contactNumber ? (
+              <Field label="Contact number" error={errors.contactNumber} hint={incoming ? 'Kept from before; the client’s contact is used first' : undefined} htmlFor={id('phone')}>
+                <input id={id('phone')} className="input tabular" type="tel" inputMode="tel" value={form.contactNumber} onChange={(e) => set('contactNumber', e.target.value)} maxLength={40} aria-invalid={!!errors.contactNumber} />
+              </Field>
+            ) : null}
           </div>
 
           <Field label="Notes" error={errors.notes} htmlFor={id('notes')}>
             <textarea id={id('notes')} className="input min-h-20 resize-y" value={form.notes} onChange={(e) => set('notes', e.target.value)} maxLength={2000} rows={3} />
           </Field>
+
+          {license && (
+            <div className="border-t border-white/[0.06] pt-5">
+              <p className="label flex items-center gap-1.5">
+                <History className="size-3.5" aria-hidden /> Renewal history
+                {license.lastRenewedOn && <span className="font-normal text-fg-subtle">· last renewed {fmtIso(license.lastRenewedOn)}</span>}
+              </p>
+              <RenewalHistory licenseId={license.id} limit={10} />
+            </div>
+          )}
         </fieldset>
       </form>
+
+      <ContactFormModal
+        open={newContact !== null}
+        onClose={() => setNewContact(null)}
+        contact={null}
+        initialName={newContact ?? ''}
+        onSaved={(c) => setForm((f) => ({ ...f, contactId: c.id, name: c.name }))}
+      />
     </Modal>
   );
 }
+
+const fmtIso = (s: string) => {
+  const [y, m, d] = s.split('-').map(Number) as [number, number, number];
+  return new Date(y, m - 1, d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+};

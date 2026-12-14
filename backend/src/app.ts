@@ -8,6 +8,9 @@ import { authRouter } from './routes/auth.js';
 import { licensesRouter } from './routes/licenses.js';
 import { usersRouter } from './routes/users.js';
 import { auditRouter } from './routes/audit.js';
+import { contactsRouter } from './routes/contacts.js';
+import { renewalsRouter } from './routes/renewals.js';
+import { settingsRouter } from './routes/settings.js';
 
 export function createApp() {
   const app = express();
@@ -46,6 +49,9 @@ export function createApp() {
   app.use('/api/licenses', licensesRouter);
   app.use('/api/users', usersRouter);
   app.use('/api/audit', auditRouter);
+  app.use('/api/contacts', contactsRouter);
+  app.use('/api/renewals', renewalsRouter);
+  app.use('/api/settings', settingsRouter);
 
   app.use(notFound);
   app.use(errorHandler);

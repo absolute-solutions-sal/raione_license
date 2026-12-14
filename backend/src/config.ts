@@ -19,6 +19,16 @@ const EnvSchema = z.object({
   SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
   LOGIN_MAX_FAILURES: z.coerce.number().int().min(3).max(20).default(5),
   LOGIN_LOCK_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+  // Outgoing e-mail (reminders). Leave SMTP_HOST empty to turn e-mail off.
+  SMTP_HOST: z.string().trim().optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(465),
+  SMTP_USER: z.string().trim().optional(),
+  SMTP_PASS: z.string().optional(),
+  MAIL_FROM: z.string().trim().optional(),
+  // Dashboard address used for links in e-mails. Defaults to the first CORS origin.
+  DASHBOARD_URL: z.string().trim().optional(),
+  // Development only: write e-mails as .html files here instead of sending them.
+  MAIL_PREVIEW_DIR: z.string().trim().optional(),
 });
 
 function loadConfig() {
@@ -61,8 +71,19 @@ function loadConfig() {
     process.exit(1);
   }
 
+  const mail = loadMailConfig(env, isProd);
+  const dashboardUrl = (env.DASHBOARD_URL || corsOrigins[0] || 'http://localhost:5173').replace(/\/+$/, '');
+  try {
+    if (!/^https?:$/.test(new URL(dashboardUrl).protocol)) throw new Error();
+  } catch {
+    console.error(`DASHBOARD_URL must be an http(s) URL, got: ${dashboardUrl}`);
+    process.exit(1);
+  }
+
   return {
     isProd,
+    mail,
+    dashboardUrl,
     host: env.HOST,
     port: env.PORT,
     databaseUrl: env.DATABASE_URL,
@@ -82,6 +103,41 @@ function loadConfig() {
       lockMinutes: env.LOGIN_LOCK_MINUTES,
     },
   } as const;
+}
+
+type Env = z.infer<typeof EnvSchema>;
+
+/**
+ * SMTP settings. Implicit TLS on port 465, STARTTLS (required, never plain
+ * text) on any other port. Half-filled settings stop the process rather than
+ * silently not sending reminders.
+ */
+function loadMailConfig(env: Env, isProd: boolean) {
+  const previewDir = !isProd && env.MAIL_PREVIEW_DIR ? env.MAIL_PREVIEW_DIR : null;
+  const fields = { SMTP_HOST: env.SMTP_HOST, SMTP_USER: env.SMTP_USER, SMTP_PASS: env.SMTP_PASS, MAIL_FROM: env.MAIL_FROM };
+  const filled = Object.entries(fields).filter(([, v]) => v);
+  if (filled.length === 0) return { enabled: !!previewDir, previewDir, smtp: null, from: previewDir ? 'rAIone Licenses <preview@localhost>' : null };
+  if (filled.length !== 4) {
+    const missing = Object.entries(fields).filter(([, v]) => !v).map(([k]) => k);
+    console.error(`E-mail is half configured. Set ${missing.join(', ')} too, or clear all SMTP_* and MAIL_FROM.`);
+    process.exit(1);
+  }
+  if (!/^[^<>]*<[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+>$|^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(env.MAIL_FROM!)) {
+    console.error('MAIL_FROM must be an address, e.g. rAIone Licenses <license@example.com>');
+    process.exit(1);
+  }
+  return {
+    enabled: true,
+    previewDir,
+    from: env.MAIL_FROM!,
+    smtp: {
+      host: env.SMTP_HOST!,
+      port: env.SMTP_PORT,
+      secure: env.SMTP_PORT === 465,
+      user: env.SMTP_USER!,
+      pass: env.SMTP_PASS!,
+    },
+  };
 }
 
 export const config = loadConfig();

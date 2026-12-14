@@ -1,6 +1,18 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
-import type { AuditEntry, License, LicenseInput, ManagedUser, Role } from './types';
+import type {
+  AuditEntry,
+  Contact,
+  ContactInput,
+  EmailLogEntry,
+  License,
+  LicenseInput,
+  ManagedUser,
+  ReminderSettings,
+  ReminderSettingsResponse,
+  RenewalRecord,
+  Role,
+} from './types';
 
 export function useLicenses() {
   return useQuery({
@@ -34,11 +46,114 @@ export function useDeleteLicense() {
   });
 }
 
+export interface RenewBody {
+  renewedOn?: string;
+  nextRenewalDate?: string | null;
+  amount?: number | null;
+  note?: string | null;
+}
+
 export function useRenewLicense() {
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (id: string) => api<{ license: License }>(`/licenses/${encodeURIComponent(id)}/renew`, { method: 'POST' }),
-    onSuccess: () => invalidate('licenses', 'audit'),
+    mutationFn: ({ id, body }: { id: string; body: RenewBody }) =>
+      api<{ license: License; renewal: RenewalRecord }>(`/licenses/${encodeURIComponent(id)}/renew`, { method: 'POST', body }),
+    onSuccess: () => invalidate('licenses', 'audit', 'renewals', 'recent-renewals'),
+  });
+}
+
+export function useLicenseRenewals(id: string | null | undefined) {
+  return useQuery({
+    queryKey: ['renewals', id],
+    enabled: !!id,
+    queryFn: () => api<{ renewals: RenewalRecord[] }>(`/licenses/${encodeURIComponent(id!)}/renewals`).then((r) => r.renewals),
+  });
+}
+
+export function useRecentRenewals(limit = 8) {
+  return useQuery({
+    queryKey: ['recent-renewals', limit],
+    queryFn: () => api<{ renewals: RenewalRecord[] }>(`/renewals?limit=${limit}`).then((r) => r.renewals),
+    staleTime: 30_000,
+  });
+}
+
+export function useSendReminder() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: string; to: string[]; cc: string[]; message: string | null }) =>
+      api<{ ok: true }>(`/licenses/${encodeURIComponent(id)}/remind`, { method: 'POST', body }),
+    onSuccess: () => invalidate('email-log', 'audit'),
+  });
+}
+
+/* ---------- contacts ---------- */
+
+export function useContacts() {
+  return useQuery({
+    queryKey: ['contacts'],
+    queryFn: () => api<{ contacts: Contact[] }>('/contacts').then((r) => r.contacts),
+    staleTime: 30_000,
+  });
+}
+
+export function useSaveContact() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: ContactInput }) =>
+      id
+        ? api<{ contact: Contact }>(`/contacts/${encodeURIComponent(id)}`, { method: 'PUT', body: input })
+        : api<{ contact: Contact }>('/contacts', { method: 'POST', body: input }),
+    onSuccess: () => invalidate('contacts', 'licenses', 'audit'),
+  });
+}
+
+export function useDeleteContact() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/contacts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    onSuccess: () => invalidate('contacts', 'audit'),
+  });
+}
+
+/* ---------- reminder settings & e-mail ---------- */
+
+export function useReminderSettings(enabled = true) {
+  return useQuery({
+    queryKey: ['reminder-settings'],
+    enabled,
+    queryFn: () => api<ReminderSettingsResponse>('/settings/reminders'),
+  });
+}
+
+export function useSaveReminderSettings() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (settings: ReminderSettings) => api<{ settings: ReminderSettings }>('/settings/reminders', { method: 'PUT', body: settings }),
+    onSuccess: () => invalidate('reminder-settings', 'audit'),
+  });
+}
+
+export function useSendTestEmail() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: () => api<{ ok: true }>('/settings/reminders/test', { method: 'POST', body: {} }),
+    onSuccess: () => invalidate('email-log', 'audit'),
+  });
+}
+
+export function useRunReminders() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: () => api<{ status: string; count: number }>('/settings/reminders/run', { method: 'POST', body: {} }),
+    onSuccess: () => invalidate('email-log', 'audit', 'reminder-settings'),
+  });
+}
+
+export function useEmailLog() {
+  return useQuery({
+    queryKey: ['email-log'],
+    queryFn: () => api<{ entries: EmailLogEntry[] }>('/settings/email-log?limit=30').then((r) => r.entries),
   });
 }
 

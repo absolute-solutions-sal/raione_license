@@ -33,11 +33,78 @@ export interface License {
   company: string | null;
   contactNumber: string | null;
   notes: string | null;
+  contactId: string | null;
+  contact: ContactRef | null;
+  lastRenewedOn: string | null; // YYYY-MM-DD
   createdAt: string;
   updatedAt: string;
 }
 
-export type LicenseInput = Omit<License, 'id' | 'createdAt' | 'updatedAt'>;
+export type LicenseInput = Omit<License, 'id' | 'contact' | 'lastRenewedOn' | 'createdAt' | 'updatedAt'>;
+
+export interface ContactRef {
+  id: string;
+  name: string;
+  contactPerson: string | null;
+  email: string | null;
+  phone: string | null;
+}
+
+export interface Contact extends ContactRef {
+  notes: string | null;
+  licenseCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ContactInput = Pick<Contact, 'name' | 'contactPerson' | 'email' | 'phone' | 'notes'>;
+
+export interface RenewalRecord {
+  id: string;
+  licenseId: string;
+  renewedOn: string;
+  dueDate: string | null;
+  nextDueDate: string | null;
+  amount: number | null;
+  currency: string;
+  note: string | null;
+  createdByName: string | null;
+  createdAt: string;
+  // present in the recent-renewals feed
+  licenseName?: string;
+  product?: string;
+  direction?: Direction;
+}
+
+export interface ReminderSettings {
+  enabled: boolean;
+  to: string[];
+  cc: string[];
+  daysBefore: number[];
+  onDueDay: boolean;
+  overdueEveryDays: number;
+  sendHour: number;
+  timezone: string;
+  directions: Direction[];
+}
+
+export interface ReminderSettingsResponse {
+  settings: ReminderSettings;
+  mail: { configured: boolean; from: string | null };
+  lastRunDate: string | null;
+}
+
+export interface EmailLogEntry {
+  id: number;
+  sentAt: string;
+  kind: 'digest' | 'license' | 'test';
+  subject: string;
+  recipients: { to: string[]; cc: string[] };
+  status: 'sent' | 'failed';
+  error: string | null;
+  sentByEmail: string | null;
+  licenseCount: number;
+}
 
 export interface AuditEntry {
   id: number;

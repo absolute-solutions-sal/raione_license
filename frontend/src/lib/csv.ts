@@ -1,5 +1,5 @@
 import { CYCLE_LABEL, DIRECTION_LABEL, PRICING_LABEL, STATUS_LABEL, type License } from './types';
-import { monthlyValue, nextRenewal, toIsoDate } from './licenses';
+import { contactDetails, monthlyValue, nextRenewal, toIsoDate } from './licenses';
 
 /**
  * Neutralises spreadsheet formula injection: a cell starting with = + - @ (or a
@@ -14,11 +14,12 @@ function cell(value: unknown): string {
 export function licensesToCsv(list: License[]): string {
   const header = [
     'Name', 'License', 'Payment direction', 'Amount', 'Currency', 'Billing cycle', 'Monthly equivalent',
-    'Pricing status', 'Status', 'Renewal date', 'Renewal day', 'Next renewal', 'Department', 'Company',
-    'Contact number', 'Notes',
+    'Pricing status', 'Status', 'Renewal date', 'Renewal day', 'Next renewal', 'Last renewed', 'Department', 'Company',
+    'Contact person', 'Contact e-mail', 'Contact number', 'Notes',
   ];
   const rows = list.map((l) => {
     const next = nextRenewal(l);
+    const c = contactDetails(l);
     return [
       l.name,
       l.product,
@@ -32,9 +33,12 @@ export function licensesToCsv(list: License[]): string {
       l.renewalDate ?? '',
       l.renewalDay ?? '',
       next ? toIsoDate(next.date) : '',
+      l.lastRenewedOn ?? '',
       l.department,
       l.company,
-      l.contactNumber,
+      c.person,
+      c.email,
+      c.phone,
       l.notes,
     ];
   });

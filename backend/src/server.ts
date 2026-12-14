@@ -3,6 +3,7 @@ import { pool } from './db.js';
 import { createApp } from './app.js';
 import { getDummyHash } from './auth/passwords.js';
 import { purgeExpired } from './auth/sessions.js';
+import { startReminderScheduler } from './reminders/engine.js';
 
 async function main() {
   // Refuse to start against a database that has not been migrated.
@@ -18,7 +19,15 @@ async function main() {
   const server = app.listen(config.port, config.host, () => {
     console.log(`rAIone licenses API listening on http://${config.host}:${config.port} (${config.isProd ? 'production' : 'development'})`);
     console.log(`Allowed origins: ${config.corsOrigins.join(', ')}`);
+    console.log(
+      config.mail.previewDir
+        ? `E-mail: preview mode, written to ${config.mail.previewDir}`
+        : config.mail.smtp
+          ? `E-mail: via ${config.mail.smtp.host}:${config.mail.smtp.port} as ${config.mail.from}`
+          : 'E-mail: not configured (reminders are off)',
+    );
   });
+  const stopReminders = startReminderScheduler();
   // Drop slow or stalled clients early (slowloris-style resource exhaustion).
   server.headersTimeout = 15_000;
   server.requestTimeout = 30_000;
@@ -32,6 +41,7 @@ async function main() {
   const shutdown = (signal: string) => {
     console.log(`${signal} received, shutting down`);
     clearInterval(housekeeping);
+    stopReminders();
     server.close(() => {
       pool.end().finally(() => process.exit(0));
     });

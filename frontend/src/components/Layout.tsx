@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { NavLink, useLocation, useOutlet } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  BookUser,
   CalendarClock,
   History,
   KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
+  Settings,
   ShieldCheck,
   UserCog,
   Users,
@@ -30,8 +32,10 @@ const NAV: NavItem[] = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
   { to: '/licenses', label: 'Licenses', icon: KeyRound },
   { to: '/renewals', label: 'Renewals', icon: CalendarClock },
+  { to: '/contacts', label: 'Contacts', icon: BookUser },
   { to: '/activity', label: 'Activity', icon: History, roles: ['admin'] },
   { to: '/users', label: 'Users', icon: Users, roles: ['admin'] },
+  { to: '/settings', label: 'Settings', icon: Settings, roles: ['admin'] },
   { to: '/account', label: 'Account', icon: UserCog },
 ];
 
