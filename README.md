@@ -33,9 +33,12 @@ sudo apt install -y nodejs postgresql
 ```bash
 sudo useradd --system --home /opt/raione-licenses --shell /usr/sbin/nologin raione-licenses
 sudo git clone https://github.com/absolute-solutions-sal/raione_license.git /opt/raione-licenses
+sudo chown root:raione-licenses /opt/raione-licenses && sudo chmod 750 /opt/raione-licenses
 cd /opt/raione-licenses/backend
-sudo npm ci && sudo npm run build && sudo npm prune --omit=dev
+sudo npm ci --ignore-scripts && sudo npm run build && sudo npm prune --omit=dev
 ```
+
+The code stays owned by root: the service can read it but never change it.
 
 **3. Database** (prompts for the role's password; generate one with `openssl rand -hex 32`)
 
@@ -72,12 +75,18 @@ rm /path/to/Licenses.xlsx                                        # the data now 
 ```bash
 sudo cp deploy/raione-licenses-api.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now raione-licenses-api
-sudo journalctl -u raione-licenses-api -f      # should say "listening on http://127.0.0.1:4000"
+sudo journalctl -u raione-licenses-api -f      # should say "listening on http://127.0.0.1:4380"
 ```
 
 **7. HTTPS with nginx**
 
-Point a DNS `A` record for `licenses-api.raione.net` at the VPS. Then either follow the comments at the top of `deploy/nginx-licenses-api.conf` (standalone with certbot), or create a Virtualmin sub-server for the subdomain, issue its Let's Encrypt certificate, and paste in the location blocks from that file. Check with:
+Add a DNS `A` record for `licenses-api` pointing at the VPS. In Cloudflare, set it to **DNS only** (grey cloud): behind the proxy every visitor would share Cloudflare's IP address, and the per-IP sign-in limits would lock everyone out together. Then:
+
+```bash
+sudo deploy/enable-https.sh licenses-api.raione.net
+```
+
+The script checks that the name points at this server, issues the Let's Encrypt certificate, installs `deploy/nginx-licenses-api.conf`, and reloads nginx only if `nginx -t` passes. Renewal is automatic. Check with:
 
 ```bash
 curl https://licenses-api.raione.net/api/health    # {"status":"ok"}
@@ -86,9 +95,10 @@ curl https://licenses-api.raione.net/api/health    # {"status":"ok"}
 **8. Backups**
 
 ```bash
-sudo chmod 700 deploy/backup.sh
-echo "0 3 * * * root /opt/raione-licenses/backend/deploy/backup.sh" | sudo tee /etc/cron.d/raione-licenses-backup
+echo "0 3 * * * root /opt/raione-licenses/backend/deploy/backup.sh 2>&1 | logger -t raione-licenses-backup" | sudo tee /etc/cron.d/raione-licenses-backup
 ```
+
+Results go to the system log (`journalctl -t raione-licenses-backup`).
 
 Also copy `/var/backups/raione-licenses` off the server regularly.
 
@@ -96,7 +106,7 @@ Also copy `/var/backups/raione-licenses` off the server regularly.
 
 ```bash
 cd /opt/raione-licenses && sudo git pull
-cd backend && sudo npm ci && sudo npm run build && sudo npm prune --omit=dev
+cd backend && sudo npm ci --ignore-scripts && sudo npm run build && sudo npm prune --omit=dev
 sudo npm run migrate && sudo systemctl restart raione-licenses-api
 ```
 
