@@ -1,0 +1,52 @@
+# systemd unit for the rAIone license dashboard API.
+# Install:  sudo cp raione-licenses-api.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now raione-licenses-api
+# Logs:     sudo journalctl -u raione-licenses-api -f
+
+[Unit]
+Description=rAIone license dashboard API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=raione-licenses
+Group=raione-licenses
+WorkingDirectory=/opt/raione-licenses/backend
+EnvironmentFile=/opt/raione-licenses/backend/.env
+ExecStart=/usr/bin/node dist/server.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+# Sandboxing: the process can read its own code, talk to the network and
+# nothing else. It writes no files (logs go to the journal).
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateUsers=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

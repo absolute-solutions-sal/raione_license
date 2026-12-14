@@ -1,0 +1,23 @@
+# Dependencies and builds
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Secrets: never commit real environment files
+.env
+.env.*
+!.env.example
+
+# Business data (personal phone numbers, payment details) lives in the database, not in git
+data/
+*.xlsx
+*.xls
+*.csv
+*.dump
+
+# Local noise
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
