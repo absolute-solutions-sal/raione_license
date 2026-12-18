@@ -62,8 +62,8 @@ export function LicensesPage() {
   const tab = (['incoming', 'outgoing'].includes(params.get('dir') ?? '') ? params.get('dir') : 'all') as Tab;
   const flag = (params.get('flag') ?? '') as Flag | '';
   const contactFilter = params.get('contact') ?? '';
+  const product = params.get('product') ?? '';
   const [query, setQuery] = useState('');
-  const [product, setProduct] = useState('');
   const [cycle, setCycle] = useState<BillingCycle | ''>('');
   const [pricing, setPricing] = useState<PricingStatus | ''>('');
   const [status, setStatus] = useState<LicenseStatus | ''>('');
@@ -84,14 +84,18 @@ export function LicensesPage() {
     setParams(next, { replace: true });
   };
 
-  const products = useMemo(() => [...new Set((licenses ?? []).map((l) => l.product))].sort((a, b) => a.localeCompare(b)), [licenses]);
+  /** The products on at least one license, by name: the license filter's choices. */
+  const products = useMemo(() => {
+    const byId = new Map((licenses ?? []).map((l) => [l.productId, l.product]));
+    return [...byId].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [licenses]);
 
   const rows = useMemo(() => {
     if (!licenses) return [];
     const q = query.trim().toLowerCase();
     const filtered = licenses.filter((l) => {
       if (tab !== 'all' && l.direction !== tab) return false;
-      if (product && l.product !== product) return false;
+      if (product && l.productId !== product) return false;
       if (cycle && l.billingCycle !== cycle) return false;
       if (pricing && l.pricingStatus !== pricing) return false;
       if (status && l.status !== status) return false;
@@ -164,13 +168,13 @@ export function LicensesPage() {
   };
   const clearFilters = () => {
     setQuery('');
-    setProduct('');
     setCycle('');
     setPricing('');
     setStatus('');
     const next = new URLSearchParams(params);
     next.delete('flag');
     next.delete('contact');
+    next.delete('product');
     setParams(next, { replace: true });
   };
 
@@ -236,11 +240,11 @@ export function LicensesPage() {
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" aria-hidden />
           <input className="input pl-9" placeholder="Search name, license, contact…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search" />
         </div>
-        <select className="input w-auto" value={product} onChange={(e) => setProduct(e.target.value)} aria-label="License">
+        <select className="input w-auto" value={product} onChange={(e) => setParam('product', e.target.value || null)} aria-label="License">
           <option value="">All licenses</option>
           {products.map((p) => (
-            <option key={p} value={p}>
-              {p}
+            <option key={p.id} value={p.id}>
+              {p.name}
             </option>
           ))}
         </select>

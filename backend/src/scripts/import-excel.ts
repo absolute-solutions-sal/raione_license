@@ -10,6 +10,7 @@ import path from 'node:path';
 import { pool, withTransaction } from '../db.js';
 import { writeAudit } from '../lib/audit.js';
 import { nextOccurrence, todayIn } from '../lib/dates.js';
+import { findOrCreateProduct } from '../lib/products.js';
 import { getReminderSettings } from '../reminders/settings.js';
 import { LicenseInput } from '../lib/schemas.js';
 import { excelSerialToIso, readFirstWorksheet, type Cell } from '../lib/xlsx.js';
@@ -166,6 +167,7 @@ try {
   const outcome = await withTransaction(async (db) => {
     let inserted = 0;
     let skipped = 0;
+    let newProducts = 0;
     const today = todayIn((await getReminderSettings(db)).timezone);
     for (const lic of valid) {
       const exists = await db.query(
@@ -176,6 +178,9 @@ try {
         skipped++;
         continue;
       }
+      // The license is linked to its product in the product list (added if new).
+      const product = await findOrCreateProduct(db, lic.product!, null);
+      if (product.created) newProducts++;
       // A client we sell to becomes (or is matched to) a contact carrying the phone number.
       let contactId: string | null = null;
       let contactNumber = lic.contactNumber;
@@ -194,25 +199,31 @@ try {
         lic.renewalDate ?? (lic.billingCycle === 'monthly' && lic.renewalDay ? nextOccurrence(lic.renewalDay, today) : null);
       await db.query(
         `INSERT INTO licenses (name, product, direction, amount, currency, billing_cycle, pricing_status,
-                               renewal_date, renewal_day, status, department, company, contact_number, notes, contact_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+                               renewal_date, renewal_day, status, department, company, contact_number, notes, contact_id,
+                               product_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
         [
-          lic.name, lic.product, lic.direction, lic.amount, lic.currency, lic.billingCycle, lic.pricingStatus,
+          lic.name, product.name, lic.direction, lic.amount, lic.currency, lic.billingCycle, lic.pricingStatus,
           renewalDate, lic.renewalDay, lic.status, lic.department, lic.company, contactNumber, lic.notes, contactId,
+          product.id,
         ],
       );
       inserted++;
     }
-    if (dryRun) throw Object.assign(new Error('dry-run'), { outcome: { inserted, skipped } });
+    if (dryRun) throw Object.assign(new Error('dry-run'), { outcome: { inserted, skipped, newProducts } });
     if (inserted > 0) {
       await writeAudit(
-        { action: 'license.imported', entity: 'license', summary: `Imported ${inserted} license(s) from ${path.basename(filePath)}` },
+        {
+          action: 'license.imported',
+          entity: 'license',
+          summary: `Imported ${inserted} license(s) from ${path.basename(filePath)}${newProducts ? `, adding ${newProducts} product(s)` : ''}`,
+        },
         db,
       );
     }
-    return { inserted, skipped };
+    return { inserted, skipped, newProducts };
   }).catch((err) => {
-    if (err?.message === 'dry-run') return err.outcome as { inserted: number; skipped: number };
+    if (err?.message === 'dry-run') return err.outcome as { inserted: number; skipped: number; newProducts: number };
     throw err;
   });
 
@@ -220,8 +231,8 @@ try {
   for (const p of problems) console.log(`  ! ${p}`);
   console.log(
     dryRun
-      ? `Dry run: would import ${outcome.inserted}, skip ${outcome.skipped} already present. Nothing was saved.`
-      : `Imported ${outcome.inserted}, skipped ${outcome.skipped} already present.`,
+      ? `Dry run: would import ${outcome.inserted} (adding ${outcome.newProducts} new product(s)), skip ${outcome.skipped} already present. Nothing was saved.`
+      : `Imported ${outcome.inserted} (added ${outcome.newProducts} new product(s)), skipped ${outcome.skipped} already present.`,
   );
 } catch (err) {
   console.error(err instanceof Error ? err.message : err);

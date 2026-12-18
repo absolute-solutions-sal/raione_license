@@ -1,9 +1,10 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import type pg from 'pg';
 import { pool, withTransaction, type Queryable } from '../db.js';
 import { actor, diff, writeAudit } from '../lib/audit.js';
 import { HttpError } from '../lib/errors.js';
+import { findOrCreateProduct } from '../lib/products.js';
 import { LicenseInput, RenewInput, SendReminderInput, UuidParam } from '../lib/schemas.js';
 import { daysBetween, dueDateOf, nextCycleDate, nextOccurrence, todayIn, type Cycle } from '../lib/dates.js';
 import { requireAuth, requireRole } from '../auth/middleware.js';
@@ -17,7 +18,7 @@ export const licensesRouter = Router();
 // Column list with API (camelCase) aliases. Every query below is parameterised;
 // no user input is ever concatenated into SQL.
 const COLUMNS = `
-  id, name, product, direction,
+  id, name, product, product_id AS "productId", direction,
   amount::float8 AS amount, currency,
   billing_cycle AS "billingCycle", pricing_status AS "pricingStatus",
   renewal_date AS "renewalDate", renewal_day AS "renewalDay", status,
@@ -50,13 +51,31 @@ async function companyToday(db: Queryable = pool): Promise<string> {
   return todayIn((await getReminderSettings(db)).timezone);
 }
 
+/** A license as stored: always linked to a product from the product list. */
+type ResolvedLicense = Omit<LicenseInput, 'product' | 'productId'> & { product: string; productId: string };
+
 /**
  * Applies the rules that tie a license to the rest of the data:
+ *  - the product comes from the product list and the license carries its name
+ *    (a bare name is matched to the list, or added to it);
  *  - a linked contact must exist, and the license takes its name;
  *  - a monthly license with only a renewal day gets its next due date.
  */
-async function normalise(input: LicenseInput, db: pg.PoolClient): Promise<LicenseInput> {
-  const out = { ...input };
+async function normalise(input: LicenseInput, db: pg.PoolClient, req: Request): Promise<ResolvedLicense> {
+  const { productId, product, ...rest } = input;
+  let resolved: { id: string; name: string };
+  if (productId) {
+    const { rows } = await db.query<{ id: string; name: string }>('SELECT id, name FROM products WHERE id = $1', [productId]);
+    if (!rows[0]) throw new HttpError(400, 'That product no longer exists. Pick another one.');
+    resolved = rows[0];
+  } else {
+    const p = await findOrCreateProduct(db, product!, req.user!.id);
+    if (p.created) {
+      await writeAudit({ action: 'product.created', entity: 'product', entityId: p.id, summary: `Added product ${p.name}`, changes: { name: p.name }, ...actor(req) }, db);
+    }
+    resolved = p;
+  }
+  const out: ResolvedLicense = { ...rest, productId: resolved.id, product: resolved.name };
   if (out.contactId) {
     const { rows } = await db.query<{ name: string }>('SELECT name FROM contacts WHERE id = $1', [out.contactId]);
     if (!rows[0]) throw new HttpError(400, 'That contact no longer exists. Pick another one.');
@@ -68,7 +87,7 @@ async function normalise(input: LicenseInput, db: pg.PoolClient): Promise<Licens
   return out;
 }
 
-function toParams(v: LicenseInput) {
+function toParams(v: ResolvedLicense) {
   return [
     v.name,
     v.product,
@@ -85,6 +104,7 @@ function toParams(v: LicenseInput) {
     v.contactNumber,
     v.notes,
     v.contactId,
+    v.productId,
   ];
 }
 
@@ -96,12 +116,12 @@ licensesRouter.get('/', requireAuth, async (_req, res) => {
 licensesRouter.post('/', requireRole('admin', 'editor'), async (req, res) => {
   const parsed = LicenseInput.parse(req.body);
   const created = await withTransaction(async (db) => {
-    const input = await normalise(parsed, db);
+    const input = await normalise(parsed, db, req);
     const { rows } = await db.query<LicenseRow>(
       `INSERT INTO licenses (name, product, direction, amount, currency, billing_cycle, pricing_status,
                              renewal_date, renewal_day, status, department, company, contact_number, notes,
-                             contact_id, created_by, updated_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16)
+                             contact_id, product_id, created_by, updated_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17)
        RETURNING ${COLUMNS}`,
       [...toParams(input), req.user!.id],
     );
@@ -121,13 +141,14 @@ licensesRouter.put('/:id', requireRole('admin', 'editor'), async (req, res) => {
   const updated = await withTransaction(async (db) => {
     const before = await db.query<LicenseRow>(`SELECT ${COLUMNS} FROM licenses WHERE id = $1 FOR UPDATE`, [id]);
     if (!before.rows[0]) throw new HttpError(404, 'License not found');
-    const input = await normalise(parsed, db);
+    const input = await normalise(parsed, db, req);
     const { rows } = await db.query<LicenseRow>(
       `UPDATE licenses SET
          name = $1, product = $2, direction = $3, amount = $4, currency = $5, billing_cycle = $6,
          pricing_status = $7, renewal_date = $8, renewal_day = $9, status = $10, department = $11,
-         company = $12, contact_number = $13, notes = $14, contact_id = $15, updated_by = $16, updated_at = now()
-       WHERE id = $17
+         company = $12, contact_number = $13, notes = $14, contact_id = $15, product_id = $16,
+         updated_by = $17, updated_at = now()
+       WHERE id = $18
        RETURNING ${COLUMNS}`,
       [...toParams(input), req.user!.id, id],
     );

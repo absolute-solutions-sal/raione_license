@@ -15,6 +15,7 @@ import { ActivityPage } from './pages/ActivityPage';
 import { UsersPage } from './pages/UsersPage';
 import { AccountPage } from './pages/AccountPage';
 import { ContactsPage } from './pages/ContactsPage';
+import { ProductsPage } from './pages/ProductsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 function Splash() {
@@ -98,6 +99,7 @@ export function App() {
           <Route path="licenses" element={<LicensesPage />} />
           <Route path="renewals" element={<RenewalsPage />} />
           <Route path="contacts" element={<ContactsPage />} />
+          <Route path="products" element={<ProductsPage />} />
           <Route path="account" element={<AccountPage />} />
           <Route
             path="activity"

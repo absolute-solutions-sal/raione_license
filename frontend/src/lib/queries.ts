@@ -8,6 +8,8 @@ import type {
   License,
   LicenseInput,
   ManagedUser,
+  Product,
+  ProductInput,
   ReminderSettings,
   ReminderSettingsResponse,
   RenewalRecord,
@@ -34,7 +36,7 @@ export function useSaveLicense() {
       id
         ? api<{ license: License }>(`/licenses/${encodeURIComponent(id)}`, { method: 'PUT', body: input })
         : api<{ license: License }>('/licenses', { method: 'POST', body: input }),
-    onSuccess: () => invalidate('licenses', 'audit'),
+    onSuccess: () => invalidate('licenses', 'products', 'audit'),
   });
 }
 
@@ -42,7 +44,7 @@ export function useDeleteLicense() {
   const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (id: string) => api<void>(`/licenses/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    onSuccess: () => invalidate('licenses', 'audit'),
+    onSuccess: () => invalidate('licenses', 'products', 'audit'),
   });
 }
 
@@ -113,6 +115,35 @@ export function useDeleteContact() {
   return useMutation({
     mutationFn: (id: string) => api<void>(`/contacts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     onSuccess: () => invalidate('contacts', 'audit'),
+  });
+}
+
+/* ---------- products ---------- */
+
+export function useProducts() {
+  return useQuery({
+    queryKey: ['products'],
+    queryFn: () => api<{ products: Product[] }>('/products').then((r) => r.products),
+    staleTime: 30_000,
+  });
+}
+
+export function useSaveProduct() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: ProductInput }) =>
+      id
+        ? api<{ product: Product }>(`/products/${encodeURIComponent(id)}`, { method: 'PUT', body: input })
+        : api<{ product: Product }>('/products', { method: 'POST', body: input }),
+    onSuccess: () => invalidate('products', 'licenses', 'audit'),
+  });
+}
+
+export function useDeleteProduct() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/products/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    onSuccess: () => invalidate('products', 'audit'),
   });
 }
 

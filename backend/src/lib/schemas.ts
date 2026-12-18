@@ -35,7 +35,15 @@ export const Roles = ['admin', 'editor', 'viewer'] as const;
 export const LicenseInput = z
   .object({
     name: z.string().trim().min(1, 'Required').max(200),
-    product: z.string().trim().min(1, 'Required').max(200),
+    // The product from the product list. A bare product name (older clients,
+    // the Excel import) is matched to the list by name, or added to it.
+    productId: z.uuid().nullable().default(null),
+    product: z
+      .string()
+      .trim()
+      .max(200)
+      .nullish()
+      .transform((v) => (v ? v : null)),
     direction: z.enum(Directions),
     amount: z
       .number()
@@ -66,8 +74,17 @@ export const LicenseInput = z
     // license's name follows the contact's name.
     contactId: z.uuid().nullable().default(null),
   })
-  .strict();
+  .strict()
+  .refine((v) => v.productId !== null || v.product !== null, { path: ['product'], message: 'Choose a product' });
 export type LicenseInput = z.infer<typeof LicenseInput>;
+
+export const ProductInput = z
+  .object({
+    name: z.string().trim().min(1, 'Required').max(200),
+    notes: optionalText(2000),
+  })
+  .strict();
+export type ProductInput = z.infer<typeof ProductInput>;
 
 const phone = optionalText(40).refine(
   (v) => v === null || /^[0-9+()\-./\s]+$/.test(v),

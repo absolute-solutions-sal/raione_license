@@ -21,6 +21,7 @@ export interface License {
   id: string;
   name: string;
   product: string;
+  productId: string;
   direction: Direction;
   amount: number | null;
   currency: string;
@@ -40,7 +41,9 @@ export interface License {
   updatedAt: string;
 }
 
-export type LicenseInput = Omit<License, 'id' | 'contact' | 'lastRenewedOn' | 'createdAt' | 'updatedAt'>;
+export type LicenseInput = Omit<License, 'id' | 'productId' | 'contact' | 'lastRenewedOn' | 'createdAt' | 'updatedAt'> & {
+  productId: string | null;
+};
 
 export interface ContactRef {
   id: string;
@@ -58,6 +61,17 @@ export interface Contact extends ContactRef {
 }
 
 export type ContactInput = Pick<Contact, 'name' | 'contactPerson' | 'email' | 'phone' | 'notes'>;
+
+export interface Product {
+  id: string;
+  name: string;
+  notes: string | null;
+  licenseCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ProductInput = Pick<Product, 'name' | 'notes'>;
 
 export interface RenewalRecord {
   id: string;

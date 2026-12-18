@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { ArrowDownLeft, ArrowUpRight, CalendarCheck, History, Send } from 'lucide-react';
 import { ApiError, fieldErrors } from '../lib/api';
 import { canRenew, nextRenewal } from '../lib/licenses';
-import { useContacts, useSaveLicense } from '../lib/queries';
+import { useContacts, useProducts, useSaveLicense } from '../lib/queries';
 import {
   CYCLE_LABEL,
   DIRECTION_LABEL,
@@ -17,6 +17,7 @@ import {
   type PricingStatus,
 } from '../lib/types';
 import { ContactFormModal, ContactPicker } from './Contacts';
+import { ProductFormModal, ProductPicker } from './Products';
 import { RenewalHistory } from './LicenseActions';
 import { Modal } from './Modal';
 import { useToast } from './Toast';
@@ -25,6 +26,7 @@ import { ErrorNote, Field, SERIES_COLOR, Spinner, cx } from './ui';
 interface FormState {
   name: string;
   product: string;
+  productId: string | null;
   direction: Direction;
   amount: string;
   currency: string;
@@ -43,6 +45,7 @@ interface FormState {
 const empty = (direction: Direction = 'outgoing'): FormState => ({
   name: '',
   product: '',
+  productId: null,
   direction,
   amount: '',
   currency: 'USD',
@@ -61,6 +64,7 @@ const empty = (direction: Direction = 'outgoing'): FormState => ({
 const fromLicense = (l: License): FormState => ({
   name: l.name,
   product: l.product,
+  productId: l.productId,
   direction: l.direction,
   amount: l.amount === null ? '' : String(l.amount),
   currency: l.currency,
@@ -82,6 +86,7 @@ function toInput(f: FormState): LicenseInput {
   return {
     name: f.name.trim(),
     product: f.product.trim(),
+    productId: f.productId,
     direction: f.direction,
     amount: amount !== null && Number.isFinite(amount) ? amount : null,
     currency: f.currency.trim().toUpperCase() || 'USD',
@@ -122,9 +127,11 @@ export function LicenseForm({
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
   const save = useSaveLicense();
   const contacts = useContacts();
+  const products = useProducts();
   const toast = useToast();
   const uid = useId();
   const [newContact, setNewContact] = useState<string | null>(null);
+  const [newProduct, setNewProduct] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -135,9 +142,9 @@ export function LicenseForm({
   }, [open, license]);
 
   const suggestions = useMemo(() => {
-    const uniq = (k: 'product' | 'company' | 'department') =>
+    const uniq = (k: 'company' | 'department') =>
       [...new Set(all.map((l) => l[k]).filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b));
-    return { product: uniq('product'), company: uniq('company'), department: uniq('department') };
+    return { company: uniq('company'), department: uniq('department') };
   }, [all]);
 
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setForm((f) => ({ ...f, [k]: v }));
@@ -150,7 +157,7 @@ export function LicenseForm({
     const errs: Record<string, string> = {};
     if (form.direction === 'incoming' && !form.contactId) errs.name = 'Choose the client from your contacts';
     else if (!form.name.trim()) errs.name = 'Required';
-    if (!form.product.trim()) errs.product = 'Required';
+    if (!form.productId) errs.product = 'Choose a product from the list';
     if (form.amount.trim() && !(Number(form.amount) >= 0)) errs.amount = 'Enter a positive number';
     if (form.renewalDay.trim() && !/^(?:[1-9]|[12]\d|3[01])$/.test(form.renewalDay.trim())) errs.renewalDay = '1–31';
     setLocalErrors(errs);
@@ -259,13 +266,16 @@ export function LicenseForm({
                 <input id={id('name')} className="input" value={form.name} onChange={(e) => set('name', e.target.value)} maxLength={200} aria-invalid={!!errors.name} data-autofocus />
               </Field>
             )}
-            <Field label="License / product" error={errors.product} htmlFor={id('product')}>
-              <input id={id('product')} className="input" list={id('products')} value={form.product} onChange={(e) => set('product', e.target.value)} maxLength={200} aria-invalid={!!errors.product} />
-              <datalist id={id('products')}>
-                {suggestions.product.map((p) => (
-                  <option key={p} value={p} />
-                ))}
-              </datalist>
+            <Field label="License / product" error={errors.product ?? errors.productId} htmlFor={id('product')}>
+              <ProductPicker
+                id={id('product')}
+                products={products.data ?? []}
+                value={form.productId}
+                onChange={(p) => setForm((f) => ({ ...f, productId: p.id, product: p.name }))}
+                onCreateNew={readOnly ? undefined : (name) => setNewProduct(name)}
+                invalid={!!(errors.product ?? errors.productId)}
+                disabled={readOnly}
+              />
             </Field>
           </div>
 
@@ -368,6 +378,13 @@ export function LicenseForm({
         contact={null}
         initialName={newContact ?? ''}
         onSaved={(c) => setForm((f) => ({ ...f, contactId: c.id, name: c.name }))}
+      />
+      <ProductFormModal
+        open={newProduct !== null}
+        onClose={() => setNewProduct(null)}
+        product={null}
+        initialName={newProduct ?? ''}
+        onSaved={(p) => setForm((f) => ({ ...f, productId: p.id, product: p.name }))}
       />
     </Modal>
   );
